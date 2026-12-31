@@ -9,16 +9,7 @@ import {
   CUISINES 
 } from '@/lib/spoonacular'
 import { Button } from '@/components/ui/button'
-import { useAuth } from '@/app/contexts/auth-context'
-import { 
-  saveRecipeToSupabase, 
-  unsaveRecipeFromSupabase, 
-  checkIsRecipeSaved 
-} from '@/lib/supabase/recipes' 
-import { toast } from "sonner"
 import { RecipeGrid } from '@/components/recipe-grid';
-import { Allergen } from '@/lib/allergens';
-import { getUserAllergies } from '@/lib/supabase/profiles';
 import { RecipeDetailModal } from '@/components/recipe-detail-modal';
 
 const RECIPES_PER_PAGE = 12;
@@ -28,7 +19,6 @@ export default function CuisinePage() {
   const router = useRouter();
   const cuisineSlug = params.cuisineSlug as string;
 
-  const { user, isLoading: isAuthLoading } = useAuth();
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -36,14 +26,11 @@ export default function CuisinePage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
-  const [savedRecipeIds, setSavedRecipeIds] = useState<Set<number>>(new Set());
-  const [isSaving, setIsSaving] = useState<Record<number, boolean>>({});
   const [isFetchingMore, setIsFetchingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [currentOffset, setCurrentOffset] = useState(0);
   
   const [actualCuisineName, setActualCuisineName] = useState<string | null>(null);
-  const [currentUserAllergies, setCurrentUserAllergies] = useState<Allergen[]>([]);
 
   useEffect(() => {
     if (cuisineSlug) {
@@ -56,40 +43,6 @@ export default function CuisinePage() {
       }
     }
   }, [cuisineSlug, router]);
-
-  // effect to fetch user allergies
-  useEffect(() => {
-    async function loadUserAllergies() {
-      if (user && !isAuthLoading) {
-        try {
-          const allergies = await getUserAllergies(user.id);
-          setCurrentUserAllergies(allergies);
-        } catch (error) {
-          console.error("Failed to load user allergies on cuisine page:", error);
-        }
-      } else if (!user) {
-        setCurrentUserAllergies([]);
-      }
-    }
-    if(!isAuthLoading){
-        loadUserAllergies();
-    }
-  }, [user, isAuthLoading]);
-
-  const updateSavedRecipeStatusForDisplayedRecipes = useCallback(async (recipesToCheck: Recipe[]) => {
-    if (!user || recipesToCheck.length === 0) return;
-    const newSavedIds = new Set<number>();
-    const checks = recipesToCheck.map(recipe => 
-      recipe.id ? checkIsRecipeSaved(user.id, recipe.id).then(isSaved => ({ id: recipe.id, isSaved })) : Promise.resolve(null)
-    );
-    const results = await Promise.all(checks);
-    results.forEach(result => {
-      if (result && result.isSaved && result.id) {
-        newSavedIds.add(result.id);
-      }
-    });
-    setSavedRecipeIds(prev => new Set([...Array.from(prev), ...Array.from(newSavedIds)]));
-  }, [user]);
 
   const fetchCuisineRecipes = useCallback(async (cuisineName: string, offset: number) => {
     if (offset === 0) setLoading(true); // full loading state for initial fetch
@@ -117,10 +70,6 @@ export default function CuisinePage() {
       setCurrentOffset(newCurrentOffset);
       // corrected sethasmore logic: uses newcurrentoffset
       setHasMore(newCurrentOffset < data.totalResults); 
-      
-      if (user && data.recipes.length > 0) {
-        await updateSavedRecipeStatusForDisplayedRecipes(data.recipes);
-      }
     } catch (err: unknown) { 
       console.error(`Failed to load recipes for ${cuisineName}:`, err);
       if (err instanceof Error) { // type guard
@@ -135,16 +84,16 @@ export default function CuisinePage() {
         setIsFetchingMore(false);
       }
     }
-  }, [user, updateSavedRecipeStatusForDisplayedRecipes]); 
+  }, []);
 
   useEffect(() => {
-    if (actualCuisineName && !isAuthLoading) { // ensure auth state and allergies are potentially loaded
+    if (actualCuisineName) {
       setRecipes([]);
       setCurrentOffset(0);
       setHasMore(true);
       fetchCuisineRecipes(actualCuisineName, 0);
     }
-  }, [actualCuisineName, isAuthLoading, fetchCuisineRecipes]); // Added fetchCuisineRecipes to dependency array, removed currentUserAllergies
+  }, [actualCuisineName, fetchCuisineRecipes]);
 
   const loadMoreRecipes = useCallback(() => {
     if (!isFetchingMore && hasMore && actualCuisineName && !loading) { // added !loading to prevent concurrent fetches
@@ -161,20 +110,6 @@ export default function CuisinePage() {
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, [loadMoreRecipes, isFetchingMore, hasMore, loading]);
-
-  useEffect(() => {
-    if (selectedRecipe && user && selectedRecipe.id && !isAuthLoading) {
-      const recipeId = selectedRecipe.id;
-      checkIsRecipeSaved(user.id, recipeId).then(isSaved => {
-        setSavedRecipeIds(prev => {
-          const newSet = new Set(prev);
-          if (isSaved) newSet.add(recipeId);
-          else newSet.delete(recipeId);
-          return newSet;
-        });
-      });
-    }
-  }, [selectedRecipe, user, isAuthLoading]);
 
   const handleRecipeClick = async (recipeId: number) => {
     setSelectedRecipe(null); 
@@ -196,42 +131,7 @@ export default function CuisinePage() {
     }
   };
 
-  const handleToggleSaveRecipe = async (recipeToToggle: Recipe) => {
-    if (!user) {
-      toast.error('Please log in to save recipes.');
-      return;
-    }
-    if (!recipeToToggle || !recipeToToggle.id) {
-      toast.error('Cannot save recipe without a valid ID.');
-      return;
-    }
-    const recipeId = recipeToToggle.id;
-    setIsSaving(prev => ({ ...prev, [recipeId]: true }));
-    try {
-      if (savedRecipeIds.has(recipeId)) {
-        await unsaveRecipeFromSupabase(user.id, recipeId);
-        setSavedRecipeIds(prev => { const newSet = new Set(prev); newSet.delete(recipeId); return newSet; });
-        toast.success(`"${recipeToToggle.title}" unsaved!`);
-      } else {
-        await saveRecipeToSupabase(user.id, recipeToToggle);
-        setSavedRecipeIds(prev => new Set(prev).add(recipeId));
-        toast.success(`"${recipeToToggle.title}" saved!`);
-      }
-    } catch (error: unknown) { 
-      if (error instanceof Error && error.message && error.message.includes('already saved')) { // Type guard and check message property
-        toast.info('This recipe is already in your saved list.');
-        setSavedRecipeIds(prev => new Set(prev).add(recipeId)); 
-      } else if (error instanceof Error) { // type guard
-        toast.error(error.message || 'Could not update saved status.');
-      } else {
-        toast.error('Could not update saved status.');
-      }
-    } finally {
-      setIsSaving(prev => ({ ...prev, [recipeId]: false }));
-    }
-  };
-
-  if (loading || (isAuthLoading && recipes.length === 0)) {
+  if (loading) {
     return (
       <div className="flex flex-col justify-center items-center min-h-screen text-center px-4">
         <p className="text-xl font-semibold text-foreground mb-4 sm:text-2xl">Loading {actualCuisineName || 'cuisine'} recipes...</p>
@@ -269,15 +169,9 @@ export default function CuisinePage() {
 
       <RecipeGrid
         recipes={recipes}
-        savedRecipeIds={savedRecipeIds}
-        isSaving={isSaving}
         onRecipeClick={handleRecipeClick}
-        onToggleSave={handleToggleSaveRecipe}
-        user={user}
-        isAuthLoading={isAuthLoading}
         gridOverallLoading={loading}
         animationType={currentOffset === recipes.length && recipes.length <= RECIPES_PER_PAGE && !isFetchingMore ? 'initial' : 'subsequent'} // determine animation type based on load state
-        userAllergies={currentUserAllergies}
       />
 
       {isFetchingMore && (
@@ -297,36 +191,7 @@ export default function CuisinePage() {
         selectedRecipe={selectedRecipe}
         modalLoading={modalLoading}
         modalError={modalError}
-        user={user}
-        isAuthLoading={isAuthLoading}
-        savedRecipeIds={savedRecipeIds}
-        isSaving={isSaving}
-        onToggleSave={handleToggleSaveRecipe}
-        currentUserAllergies={currentUserAllergies}
-        getRecipeAllergenWarnings={getRecipeAllergenWarningsCuisine} // pass allergen warning helper
       />
     </div>
   )
-}
-
-// allergen warning function for the modal on this page
-function getRecipeAllergenWarningsCuisine(recipe: Recipe, userAllergies: Allergen[] | undefined): string[] {
-  if (!userAllergies || userAllergies.length === 0 || !recipe) {
-    return [];
-  }
-  const triggeredAllergens: string[] = [];
-  userAllergies.forEach(allergy => {
-    switch (allergy) {
-      case "Gluten":
-        if (recipe.glutenFree === false) triggeredAllergens.push("Gluten");
-        break;
-      case "Dairy":
-        if (recipe.dairyFree === false) triggeredAllergens.push("Dairy");
-        break;
-      case "Wheat":
-        if (recipe.glutenFree === false) triggeredAllergens.push("Wheat");
-        break;
-    }
-  });
-  return [...new Set(triggeredAllergens)];
 }
