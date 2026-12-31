@@ -1,17 +1,16 @@
 "use client";
 
-import { useAuth } from '../contexts/auth-context';
-import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import SavedRecipesList from '@/components/saved-recipes-list';
-import { useEffect, useState, useMemo } from 'react';
-import { COMMON_ALLERGENS, Allergen } from '@/lib/allergens';
-import { getUserAllergies, updateUserAllergies } from '@/lib/supabase/profiles';
+import { useState } from 'react';
+import { COMMON_ALLERGENS } from '@/lib/allergens';
+import { useIsHydrated } from '@/lib/local-store';
+import { clearShoppingListSelection, setAllergy, useAllergies, useSavedRecipes } from '@/lib/user-data';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { toast } from 'sonner';
-import { Recipe as SpoonacularRecipe, getRecipeDetails } from '@/lib/spoonacular'; 
+import { getRecipesDetails } from '@/lib/spoonacular';
 import { ClipboardCopy, Printer, RefreshCw, Trash2 } from 'lucide-react';
 
 export interface ShoppingListItem {
@@ -56,135 +55,35 @@ function renderShoppingListItemAmountUnit(item: ShoppingListItem): string {
 }
 
 export default function ProfilePage() {
-  const { user, isLoading: authLoading } = useAuth();
-  const router = useRouter();
-  const [selectedAllergies, setSelectedAllergies] = useState<Set<Allergen>>(new Set());
-  const [isSavingAllergies, setIsSavingAllergies] = useState(false);
-  const [initialAllergiesLoaded, setInitialAllergiesLoaded] = useState(false);
+  const isHydrated = useIsHydrated();
+  const allergies = useAllergies();
+  const selectedRecipes = useSavedRecipes().filter(recipe => recipe.onShoppingList);
+  const selectionKey = selectedRecipes.map(recipe => recipe.id).join(',');
 
-  // state for shopping list
-  const [selectedRecipesForList, setSelectedRecipesForList] = useState<Map<number, SpoonacularRecipe>>(new Map());
-  const [generatedShoppingList, setGeneratedShoppingList] = useState<ShoppingListItem[] | null>(null);
+  const [generated, setGenerated] = useState<{ selectionKey: string; items: ShoppingListItem[] } | null>(null);
   const [isGeneratingList, setIsGeneratingList] = useState(false);
-
-  useEffect(() => {
-    if (!authLoading && !user) {
-      router.push('/auth/login?message=Please log in to view your profile.');
-    }
-  }, [user, authLoading, router]);
-
-  useEffect(() => {
-    async function loadUserAllergies() {
-      if (user && !initialAllergiesLoaded) { // only load once initially or if user changes
-        try {
-          const allergies = await getUserAllergies(user.id);
-          setSelectedAllergies(new Set(allergies));
-        } catch (error) {
-          console.error("Failed to load user allergies:", error);
-          toast.error("Could not load your allergy settings.");
-        } finally {
-          setInitialAllergiesLoaded(true);
-        }
-      }
-    }
-    if (!authLoading && user) {
-        loadUserAllergies();
-    } else if (!user) {
-        // clear allergies if user logs out
-        setSelectedAllergies(new Set());
-        setInitialAllergiesLoaded(false); // allow reloading if another user logs in
-    }
-  }, [user, authLoading, initialAllergiesLoaded]);
-
-  const handleAllergyToggle = async (allergen: Allergen, checked: boolean) => {
-    if (!user) return;
-
-    const newAllergiesSet = new Set(selectedAllergies);
-    if (checked) {
-      newAllergiesSet.add(allergen);
-    } else {
-      newAllergiesSet.delete(allergen);
-    }
-    // optimistic ui update
-    setSelectedAllergies(newAllergiesSet); 
-
-    setIsSavingAllergies(true);
-    try {
-      await updateUserAllergies(user.id, Array.from(newAllergiesSet));
-      toast.success("Allergy preferences updated!");
-    } catch (error) {
-      console.error("Failed to update allergies:", error);
-      toast.error("Failed to save allergy preferences. Please try again.");
-      // revert optimistic update by refetching
-      try {
-        const currentAllergies = await getUserAllergies(user.id);
-        setSelectedAllergies(new Set(currentAllergies));
-      } catch (fetchError) {
-        console.error("Failed to refetch allergies after save error:", fetchError);
-      }
-    } finally {
-      setIsSavingAllergies(false);
-    }
-  };
-
-  const handleToggleRecipeForShoppingList = (recipe: SpoonacularRecipe) => {
-    setSelectedRecipesForList(prev => {
-      const newMap = new Map(prev);
-      if (newMap.has(recipe.id)) {
-        newMap.delete(recipe.id);
-      } else {
-        // full details will be fetched in generateshoppinglist if needed
-        newMap.set(recipe.id, recipe);
-      }
-      return newMap;
-    });
-    // if a list was already generated, clear it as the selection has changed
-    if (generatedShoppingList) {
-        setGeneratedShoppingList(null);
-    }
-  };
-  
-  const selectedRecipeIdsForShoppingList = useMemo(() => {
-    return new Set(selectedRecipesForList.keys());
-  }, [selectedRecipesForList]);
+  // a list only counts while the selection it was made from has not changed
+  const generatedShoppingList = generated?.selectionKey === selectionKey ? generated.items : null;
 
   const generateShoppingList = async () => {
-    if (selectedRecipesForList.size === 0) {
-      toast.info("Please select at least one recipe to generate a shopping list.");
+    setIsGeneratingList(true);
+    setGenerated(null);
+
+    let recipesToProcess;
+    try {
+      recipesToProcess = await getRecipesDetails(selectedRecipes.map(recipe => recipe.id));
+    } catch {
+      toast.error("Could not fetch the ingredients. Please try again later.");
+      setIsGeneratingList(false);
       return;
     }
-    setIsGeneratingList(true);
-    setGeneratedShoppingList(null);
-    const operationSuccess = true;
 
-    const recipesToProcess: SpoonacularRecipe[] = [];
-    const updatedSelectedRecipes = new Map(selectedRecipesForList);
-
-    for (const recipe of selectedRecipesForList.values()) {
-      if (!recipe.extendedIngredients || recipe.extendedIngredients.length === 0) {
-        try {
-          const loadingToastId = toast.loading(`Fetching full details for ${recipe.title}...`);
-          const fullDetails = await getRecipeDetails(recipe.id);
-          toast.dismiss(loadingToastId);
-          if (fullDetails && fullDetails.extendedIngredients && fullDetails.extendedIngredients.length > 0) {
-            recipesToProcess.push(fullDetails);
-            updatedSelectedRecipes.set(recipe.id, fullDetails); // update the map with full details
-            toast.success(`Details fetched for ${recipe.title}.`);
-          } else {
-            recipesToProcess.push(recipe); // process with what we have (likely no ingredients)
-            toast.info(`Could not fetch ingredients for ${recipe.title}. It may not contribute to the list.`);
-          }
-        } catch (fetchErr: unknown) { 
-          toast.dismiss(); 
-          console.error(`Error fetching details for ${recipe.title}:`, fetchErr);
-          toast.error(`Error fetching details for ${recipe.title}. It may not contribute to the list.`);
-          recipesToProcess.push(recipe); // process with original, likely leading to no ingredients from this one
-        }
-      } else {
-        recipesToProcess.push(recipe);
-      }
+    const missingRecipes = selectedRecipes.filter(
+      selected => !recipesToProcess.some(recipe => recipe.id === selected.id && recipe.extendedIngredients?.length)
+    );
+    if (missingRecipes.length > 0) {
+      toast.warning(`No ingredients found for ${missingRecipes.map(recipe => recipe.title).join(', ')}.`);
     }
-    setSelectedRecipesForList(updatedSelectedRecipes); // persist fetched details in state
 
     const aggregatedIngredients: Map<string, ShoppingListItem> = new Map();
 
@@ -222,7 +121,6 @@ export default function ProfilePage() {
             });
           }
         });
-      } else if (operationSuccess) { // only show this warning if we haven't already for this recipe
       }
     });
 
@@ -230,14 +128,10 @@ export default function ProfilePage() {
       a.displayName.localeCompare(b.displayName)
     );
     
-    setGeneratedShoppingList(sortedList);
+    setGenerated({ selectionKey, items: sortedList });
     setIsGeneratingList(false);
 
-    if (sortedList.length === 0) {
-      if (selectedRecipesForList.size > 0) { // recipes were selected, but no ingredients found
-        toast.info("No ingredients found in the selected recipes, or ingredient data was missing/could not be fetched.");
-      }
-    } else {
+    if (sortedList.length > 0) {
       toast.success("Shopping list generated!");
     }
   };
@@ -270,35 +164,18 @@ export default function ProfilePage() {
   };
   
   const handleClearShoppingList = () => {
-    setGeneratedShoppingList(null);
-    setSelectedRecipesForList(new Map()); // also clear selections
+    setGenerated(null);
+    clearShoppingListSelection();
     toast.info("Shopping list cleared.");
   };
 
 
-  // display loading message while checking auth state or if user is null (before redirect)
-  if (authLoading || (user && !initialAllergiesLoaded)) {
+  // saved data lives in the browser, so there is nothing to show until hydration
+  if (!isHydrated) {
     return (
       <div className="flex justify-center items-center min-h-screen px-4">
         <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-accent"></div>
         <p className="ml-3 text-foreground text-sm sm:text-base">Loading profile...</p>
-      </div>
-    );
-  }
-
-  if (!user) {
-    // this case should ideally be handled by the redirect, but as a fallback:
-    return (
-      <div className="flex justify-center items-center min-h-screen px-4">
-        <div className="text-center">
-          <h2 className="text-xl font-bold text-foreground sm:text-2xl">Access Denied</h2>
-          <p className="mt-2 text-foreground text-sm sm:text-base">
-            You must be logged in to view this page.
-          </p>
-          <Button onClick={() => router.push('/auth/login')} className="mt-4">
-            Go to Login
-          </Button>
-        </div>
       </div>
     );
   }
@@ -441,21 +318,14 @@ export default function ProfilePage() {
       `}</style>
       <Card className="max-w-2xl mx-auto mb-8 sm:mb-10 no-print">
         <CardHeader>
-          <div className="flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center">
-            <div>
-              <CardTitle className="text-xl sm:text-2xl">Your Profile</CardTitle>
-              <CardDescription className='text-muted-foreground text-sm'>Manage your account settings and preferences.</CardDescription>
-            </div>
-            <div className="ml-auto bg-background border border-primary px-3 py-1 rounded-md shadow-none transition ease-in-out duration-300 cursor-pointer hover:shadow-lg hover:border-accent hover:scale-105 mt-2 sm:mt-0">
-              <p className="text-xs text-foreground sm:text-sm ">{user.email}</p>
-            </div>
-          </div>
+          <CardTitle className="text-xl sm:text-2xl">Your Profile</CardTitle>
+          <CardDescription className='text-muted-foreground text-sm'>Your allergies and saved recipes are kept in this browser only.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 sm:space-y-6">
           <div>
             <h3 className="text-lg font-medium mb-2 sm:mb-3">Allergy Preferences</h3>
             <p className="text-xs text-foreground mb-3 sm:text-sm">
-              Select any allergies you have. Recipes with these allergens will show warnings, and personalized recommendations may consider them.
+              Select any allergies you have. Recipes can only warn you about dairy, gluten and wheat, so always check the ingredients for the others.
             </p>
             <div className="space-y-2 sm:space-y-3">
               {COMMON_ALLERGENS.map((allergen) => (
@@ -465,15 +335,13 @@ export default function ProfilePage() {
                   </Label>
                   <Switch
                     id={`allergy-${allergen}`}
-                    checked={selectedAllergies.has(allergen)}
-                    onCheckedChange={(checked) => handleAllergyToggle(allergen, checked)}
-                    disabled={isSavingAllergies}
+                    checked={allergies.includes(allergen)}
+                    onCheckedChange={(checked) => setAllergy(allergen, checked)}
                     aria-label={`Toggle ${allergen} allergy`}
                   />
                 </div>
               ))}
             </div>
-            {isSavingAllergies && <p className="text-sm text-accent mt-2 animate-pulse">Saving allergy settings...</p>}
           </div>
 
         </CardContent>
@@ -486,15 +354,15 @@ export default function ProfilePage() {
           <CardDescription className="text-sm">Select recipes from your saved list below, then generate a combined shopping list.</CardDescription>
         </CardHeader>
         <CardContent>
-          {selectedRecipesForList.size > 0 && (
+          {selectedRecipes.length > 0 && (
             <div className="mb-3 text-xs text-foreground no-print sm:mb-4 sm:text-sm"> 
-              {selectedRecipesForList.size} recipe(s) selected for the shopping list.
+              {selectedRecipes.length} recipe(s) selected for the shopping list.
             </div>
           )}
           <Button 
             variant="outline"
             onClick={generateShoppingList} 
-            disabled={isGeneratingList || selectedRecipesForList.size === 0}
+            disabled={isGeneratingList || selectedRecipes.length === 0}
             className="w-full sm:w-auto no-print" 
           >
             {isGeneratingList ? (
@@ -556,10 +424,7 @@ export default function ProfilePage() {
       </Card>
 
       <div className="no-print"> 
-        <SavedRecipesList 
-          selectedRecipeIdsForShoppingList={selectedRecipeIdsForShoppingList}
-          onToggleRecipeForShoppingList={handleToggleRecipeForShoppingList}
-        />
+        <SavedRecipesList />
       </div>
     </div>
   );

@@ -3,14 +3,11 @@
 import Link from "next/link";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
-import {LogoutButton } from "@/components/logout-button"; 
-import { Home, Search, User, LogIn, UserPlus, Menu, X } from "lucide-react";
+import { Home, Search, User, Menu, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { usePathname } from 'next/navigation'; 
-import { useAuth } from '@/app/contexts/auth-context';
 
 export default function Navbar() {
-  const { user, isLoading } = useAuth(); // use authcontext
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const pathname = usePathname();
 
@@ -57,30 +54,10 @@ export default function Navbar() {
                 <Search size={20} />
                 <span>Find Recipes</span>
               </NavLink>
-              {!isLoading && user ? (
-                <>
-                  <NavLink href="/profile">
-                    <User size={20} />
-                    <span>Profile</span>
-                  </NavLink>
-                  <LogoutButton />
-                </>
-              ) : !isLoading ? (
-                <>
-                  <Button asChild variant={'outline'} size="sm">
-                    <Link href="/auth/login" className="flex items-center gap-2">
-                      <LogIn size={20} />
-                      <span>Login</span>
-                    </Link>
-                  </Button>
-                  <Button asChild variant={'outline'} size="sm">
-                    <Link href="/auth/sign-up" className="flex items-center gap-2">
-                      <UserPlus size={20} />
-                      <span>Sign up</span>
-                    </Link>
-                  </Button>
-                </>
-              ) : null /* show nothing while loading to prevent flash of incorrect state */}
+              <NavLink href="/profile">
+                <User size={20} />
+                <span>Profile</span>
+              </NavLink>
             </div>
 
             {/* mobile menu button */}
@@ -101,26 +78,9 @@ export default function Navbar() {
             <MobileNavLink href="/search" onClick={toggleMobileMenu}>
               <Search size={22} /> Find Recipes
             </MobileNavLink>
-            {!isLoading && user ? (
-              <>
-                <MobileNavLink href="/profile" onClick={toggleMobileMenu}>
-                  <User size={22} /> Profile
-                </MobileNavLink>
-                <div className="pt-2 w-full">
-                  {/* ensure logoutbutton in mobile also closes menu or is styled appropriately */}
-                  <LogoutButton /> 
-                </div>
-              </>
-            ) : !isLoading ? (
-              <>
-                <MobileNavLink href="/auth/login" onClick={toggleMobileMenu}>
-                  <LogIn size={22} /> Login
-                </MobileNavLink>
-                <MobileNavLink href="/auth/sign-up" onClick={toggleMobileMenu}>
-                  <UserPlus size={22} /> Sign up
-                </MobileNavLink>
-              </>
-            ) : null /* show nothing while loading */}
+            <MobileNavLink href="/profile" onClick={toggleMobileMenu}>
+              <User size={22} /> Profile
+            </MobileNavLink>
           </div>
         )}
       </nav>

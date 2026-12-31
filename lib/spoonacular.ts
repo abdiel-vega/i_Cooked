@@ -1,5 +1,6 @@
 // recipe data comes from our own api routes, which hold the spoonacular key
 const API_BASE = "/api/recipes";
+const MAX_RECIPES_PER_BULK_REQUEST = 100;
 
 // interfaces for api responses and parameters
 export interface Recipe {
@@ -225,6 +226,18 @@ export async function getRecipeDetails(id: number): Promise<Recipe | null> {
     console.error(`Failed to get recipe details for ID ${id}:`, error);
     throw error; // re-throw
   }
+}
+
+// fetch detailed information for several recipes with as few requests as possible
+export async function getRecipesDetails(ids: number[]): Promise<Recipe[]> {
+  const recipes: Recipe[] = [];
+  for (let i = 0; i < ids.length; i += MAX_RECIPES_PER_BULK_REQUEST) {
+    const batch = ids.slice(i, i + MAX_RECIPES_PER_BULK_REQUEST);
+    const response = await fetch(`${API_BASE}/bulk?ids=${batch.join(",")}`);
+    await throwIfFailed(response);
+    recipes.push(...((await response.json()) as Recipe[]));
+  }
+  return recipes;
 }
 
 // predefined lists for cuisines, diets, and meal types

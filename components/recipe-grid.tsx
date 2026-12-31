@@ -1,63 +1,28 @@
 import { Recipe } from '@/lib/spoonacular';
 import { Button } from '@/components/ui/button';
-import { User } from '@supabase/supabase-js';
-import { Allergen } from '@/lib/allergens';
+import { getAllergenWarnings } from '@/lib/allergens';
+import { toggleSavedRecipe, useAllergies, useSavedRecipes } from '@/lib/user-data';
 import { AlertTriangle, ImageIcon, LeafyGreen, MilkOff, Vegan, WheatOff } from 'lucide-react';
 import Image from 'next/image';
 
 interface RecipeGridProps {
   recipes: Recipe[];
-  savedRecipeIds: Set<number>;
-  isSaving: Record<number, boolean>;
   onRecipeClick: (recipeId: number) => void;
-  onToggleSave: (recipe: Recipe) => void;
-  user: User | null | undefined;
-  isAuthLoading: boolean;
   gridOverallLoading: boolean;
   animationType: 'initial' | 'subsequent';
-  userAllergies?: Allergen[];
 }
 
 const ANIMATION_BATCH_SIZE = 12;
 
-// helper function to check for allergens in a recipe
-function getRecipeAllergenWarnings(recipe: Recipe, userAllergies: Allergen[] | undefined): string[] {
-  if (!userAllergies || userAllergies.length === 0) {
-    return [];
-  }
-  const triggeredAllergens: string[] = [];
-
-  userAllergies.forEach(allergy => {
-    switch (allergy) {
-      case "Gluten":
-        if (recipe.glutenFree === false) triggeredAllergens.push("Gluten");
-        break;
-      case "Dairy":
-        if (recipe.dairyFree === false) triggeredAllergens.push("Dairy");
-        break;
-      case "Wheat":
-        // if glutenfree is false, it might contain wheat. this is an assumption.
-        if (recipe.glutenFree === false) triggeredAllergens.push("Wheat");
-        break;
-      // add other cases based on available recipe properties
-    }
-  });
-  return [...new Set(triggeredAllergens)]; // return names of allergens
-}
-
-
 export function RecipeGrid({
   recipes,
-  savedRecipeIds,
-  isSaving,
   onRecipeClick,
-  onToggleSave,
-  user,
-  isAuthLoading,
   gridOverallLoading,
   animationType,
-  userAllergies = [], // default to empty array
 }: RecipeGridProps) {
+  const allergies = useAllergies();
+  const savedRecipeIds = new Set(useSavedRecipes().map(recipe => recipe.id));
+
   if (recipes.length === 0 && !gridOverallLoading) {
     return null; // parent component handles "no recipes" message
   }
@@ -66,9 +31,8 @@ export function RecipeGrid({
     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-10">
       {recipes.map((recipe, index) => {
         const currentRecipeId = recipe.id!;
-        const isCurrentlySaving = isSaving[currentRecipeId] || false;
         const isRecipeSaved = savedRecipeIds.has(currentRecipeId);
-        const allergenWarnings = getRecipeAllergenWarnings(recipe, userAllergies);
+        const allergenWarnings = getAllergenWarnings(recipe, allergies);
 
         let calculatedAnimationDelay = '0s';
         if (!gridOverallLoading && recipes.length > 0) {
@@ -165,11 +129,10 @@ export function RecipeGrid({
                   className="w-full"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onToggleSave(recipe);
+                    toggleSavedRecipe(recipe);
                   }}
-                  disabled={isCurrentlySaving || !user || isAuthLoading}
                 >
-                  {isCurrentlySaving ? (isRecipeSaved ? 'Unsaving...' : 'Saving...') : (isRecipeSaved ? 'Unsave Recipe' : 'Save Recipe')}
+                  {isRecipeSaved ? 'Unsave Recipe' : 'Save Recipe'}
                 </Button>
               </div>
             </div>

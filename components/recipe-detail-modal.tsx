@@ -8,8 +8,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Recipe } from '@/lib/spoonacular';
-import { User } from '@supabase/supabase-js';
-import { Allergen } from '@/lib/allergens';
+import { getAllergenWarnings } from '@/lib/allergens';
+import { toggleSavedRecipe, useAllergies, useSavedRecipes } from '@/lib/user-data';
 import { AlertTriangle } from 'lucide-react';
 import Image from 'next/image';
 
@@ -19,13 +19,6 @@ interface RecipeDetailModalProps {
   selectedRecipe: Recipe | null;
   modalLoading: boolean;
   modalError: string | null;
-  user: User | null | undefined;
-  isAuthLoading: boolean;
-  savedRecipeIds: Set<number>;
-  isSaving: Record<number, boolean>; // save button state specific to the recipe id
-  onToggleSave: (recipe: Recipe) => void;
-  currentUserAllergies: Allergen[];
-  getRecipeAllergenWarnings: (recipe: Recipe, userAllergies: Allergen[] | undefined) => string[];
 }
 
 export function RecipeDetailModal({
@@ -34,18 +27,9 @@ export function RecipeDetailModal({
   selectedRecipe,
   modalLoading,
   modalError,
-  user,
-  isAuthLoading,
-  savedRecipeIds,
-  isSaving,
-  onToggleSave,
-  currentUserAllergies,
-  getRecipeAllergenWarnings,
 }: RecipeDetailModalProps) {
-  
-  const recipeIdForSavingState = selectedRecipe?.id;
-  const isCurrentlySavingThisRecipe = recipeIdForSavingState ? (isSaving[recipeIdForSavingState] || false) : false;
-  const isThisRecipeSaved = recipeIdForSavingState ? savedRecipeIds.has(recipeIdForSavingState) : false;
+  const allergies = useAllergies();
+  const isThisRecipeSaved = useSavedRecipes().some(recipe => recipe.id === selectedRecipe?.id);
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
@@ -88,7 +72,7 @@ export function RecipeDetailModal({
               )}
 
               {(() => {
-                const allergenWarningsInModal = getRecipeAllergenWarnings(selectedRecipe, currentUserAllergies);
+                const allergenWarningsInModal = getAllergenWarnings(selectedRecipe, allergies);
                 if (allergenWarningsInModal.length > 0) {
                   return (
                     <div className="mb-4 p-3 rounded-md border border-destructive bg-destructive-foreground text-destructive flex items-center text-sm">
@@ -143,11 +127,10 @@ export function RecipeDetailModal({
                   variant={isThisRecipeSaved ? "destructive" : "outline"}
                   onClick={(e) => { 
                       e.stopPropagation(); 
-                      if(selectedRecipe) onToggleSave(selectedRecipe); 
+                      toggleSavedRecipe(selectedRecipe); 
                   }}
-                  disabled={!selectedRecipe || isCurrentlySavingThisRecipe || !user || isAuthLoading}
               >
-                {isCurrentlySavingThisRecipe ? (isThisRecipeSaved ? 'Unsaving...' : 'Saving...') : (isThisRecipeSaved ? 'Unsave Recipe' : 'Save Recipe')}
+                {isThisRecipeSaved ? 'Unsave Recipe' : 'Save Recipe'}
               </Button>
               <DialogClose asChild>
                 <Button variant={'outline'}>Close</Button>
