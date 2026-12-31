@@ -2,6 +2,9 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { hasEnvVars } from "../utils";
 
+// the home page shows random recipes and their details without an account
+const PUBLIC_API = /^\/api\/recipes\/(random|\d+)$/;
+
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
@@ -49,8 +52,13 @@ export async function updateSession(request: NextRequest) {
     request.nextUrl.pathname !== "/" &&
     !user &&
     !request.nextUrl.pathname.startsWith("/login") &&
-    !request.nextUrl.pathname.startsWith("/auth")
+    !request.nextUrl.pathname.startsWith("/auth") &&
+    !PUBLIC_API.test(request.nextUrl.pathname)
   ) {
+    if (request.nextUrl.pathname.startsWith("/api/")) {
+      return NextResponse.json({ message: "Please log in." }, { status: 401 });
+    }
+
     // no user, redirect to login page for protected routes
     const url = request.nextUrl.clone();
     url.pathname = "/auth/login";
