@@ -11,7 +11,9 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  /* other config options if any */
+  // stop `next dev` from generating AGENTS.md
+  agentRules: false,
+  experimental: { agentUpgrade: false },
 };
 
 export default nextConfig;

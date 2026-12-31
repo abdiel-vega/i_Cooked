@@ -70,6 +70,18 @@ _Shopping List Generator with a generated list._
   - Step-by-step cooking instructions
 - **Seamless Browsing:** View recipe details without navigating away from your current page (e.g., search results, home page).
 
+## Environment Variables
+
+Create a `.env.local` file:
+
+```
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+SPOONACULAR_API_KEY=
+```
+
+`SPOONACULAR_API_KEY` is a secret that only the server reads. Never add the `NEXT_PUBLIC_` prefix to it, because that publishes it to every visitor.
+
 ## Technologies Used
 
 - **Frontend:** Next.js (React), TypeScript, Tailwind CSS
